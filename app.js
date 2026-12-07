@@ -298,6 +298,7 @@ function go(hash) { if (location.hash === hash) render(); else location.hash = h
 function render() {
   if (!configured) { $app.innerHTML = setupView(); return; }
   if (!S.user) { $app.innerHTML = authView(); return; }
+  if (S.loadError) { $app.innerHTML = loadErrorView(); return; }
   if (!S.ready) { $app.innerHTML = '<div class="boot">Loading your kitchen…</div>'; return; }
   const { path, parts, params } = route();
   const views = {
@@ -331,6 +332,12 @@ function unitOptions(selected, onlyLoc) {
 function setupView() {
   return `<div class="auth"><div class="hero">${brand()}<h1>Almost ready</h1>
   <p style="color:var(--on-dark-muted)">Add your Supabase address and key to <b>config.js</b>, then reload this page. The README walks you through it.</p></div></div>`;
+}
+function loadErrorView() {
+  return `<div class="auth"><div class="hero">${brand()}<h1>Couldn't load your kitchen</h1>
+  <p style="color:var(--on-dark-muted)">${esc(S.loadError)}</p></div>
+  <div class="panel-form"><button class="btn btn-primary btn-block" data-act="retry-load">Try again</button>
+  <button class="btn btn-outline btn-block" data-act="sign-out">Sign out</button></div></div>`;
 }
 function brand() {
   return `<div class="brand"><img src="icons/icon.svg" width="48" height="48" alt=""><span>Shelf<em>Wise</em></span></div>`;
@@ -825,6 +832,7 @@ const actions = {
       render();
     } catch (e) { fail(e); }
   },
+  'retry-load': () => setUser(S.user),
   'sign-out': async () => { closeSheet(); await db.auth.signOut(); },
   'add-tab': (el) => { S.addTab = el.dataset.tab; render(); if (S.addTab === 'type') document.getElementById('quick-add')?.focus(); },
   'draft-qty': (el) => {
@@ -1075,12 +1083,16 @@ async function setUser(user) {
   S.user = user;
   S.ready = false;
   if (!user) {
-    Object.assign(S, { locations: [], units: [], items: [], shopping: [], urls: {}, meals: null, drafts: { add: [], trip: [] }, authMode: 'signin', authError: '', busy: null });
+    Object.assign(S, { locations: [], units: [], items: [], shopping: [], urls: {}, meals: null, drafts: { add: [], trip: [] }, authMode: 'signin', authError: '', busy: null, loadError: '' });
     render();
     return;
   }
+  S.loadError = '';
   render();
-  try { await loadAll(); } catch (e) { fail(e); }
+  try { await loadAll(); } catch (e) {
+    console.error(e);
+    S.loadError = /fetch|network/i.test(e?.message || '') ? "Couldn't reach the server. Check your connection." : (e?.message || 'Something went wrong.');
+  }
   render();
 }
 

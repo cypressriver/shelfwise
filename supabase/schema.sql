@@ -71,6 +71,12 @@ create index if not exists shopping_user_idx on public.shopping_items (user_id);
 create index if not exists usage_user_idx on public.usage_log (user_id);
 create index if not exists ai_calls_user_day_idx on public.ai_calls (user_id, created_at);
 
+-- Let signed-in users reach these tables. Newer Supabase projects don't do this automatically.
+-- Row level security below still limits each person to their own rows.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.locations, public.units, public.items, public.shopping_items, public.usage_log to authenticated;
+grant select, insert on public.ai_calls to authenticated;
+
 -- Row level security: every person only sees and changes their own rows.
 alter table public.locations enable row level security;
 alter table public.units enable row level security;

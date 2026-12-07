@@ -1,5 +1,5 @@
 // Keeps the app shell available offline and quick to open. Your data always comes fresh from Supabase.
-const CACHE = 'shelfwise-v1';
+const CACHE = 'shelfwise-v2';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png'];
 
 self.addEventListener('install', (event) => {
