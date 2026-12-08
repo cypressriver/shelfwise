@@ -22,7 +22,8 @@ The free Supabase plan pauses a project after a week with no activity. Normal us
 
 1. Open your project at [supabase.com/dashboard](https://supabase.com/dashboard). If you need one, click **New project**. Any name and region near you is fine.
 2. Go to **SQL Editor**, click **New query**, paste everything in `supabase/schema.sql`, and click **Run**. You should see "Success".
-3. Go to **Authentication** > **Sign In / Providers** > **Email**, turn **off** "Confirm email", and save.
+3. Click **New query** again, paste everything in `supabase/update-2-sharing-and-photo-map.sql`, and click **Run**. This adds sharing, pantries and buttons on photos.
+4. Go to **Authentication** > **Sign In / Providers** > **Email**, turn **off** "Confirm email", and save.
    The app uses usernames, not real email addresses, so no confirmation emails can be delivered.
 
 ### 2. Connect the app to your project
@@ -63,7 +64,9 @@ Then create your account in the app. Everyone in your home can create their own 
 ## Using it
 
 - **Places:** your account starts with "Home", a kitchen fridge and a freezer. Tap the place name at the top to switch places, add one (like a cabin), or add a photo of it.
-- **Fridges and freezers:** tap **Add** to add one. Open it and tap **⋯** to rename it, move it to another place, or add a photo, so you can tell several apart at a glance.
+- **Fridges, freezers and pantries:** tap **Add** to add one. Open it and tap **⋯** to rename it, move it to another place, or add a photo, so you can tell several apart at a glance.
+- **Your kitchen as the home screen:** add a photo of a place (tap the place name, then the edit button). Tap **Pin your storage on this photo**, choose a fridge, freezer or pantry, and tap where it is in the picture. From then on, tap its button on the photo to open it. Tap **Move buttons** to change them.
+- **Sharing a place:** the owner taps the place name, then the edit button next to it, and adds someone by their ShelfWise username (they need an account first). Everyone in a shared place sees and updates the same food. People can be removed by the owner, or leave on their own. Shopping lists stay personal.
 - **Adding food:** take a photo of a shelf, or type items like `2 lb chicken` or `milk x2`. Check the list, then save it all at once.
 - **Shopping trip:** check items off your shopping list in the store. At home, open **Log a shopping trip**, tap **From my list**, scan the receipt, choose where each item goes, and save everything in one tap.
 - **Using food:** tap any item to mark some or all of it as used, record that you threw it out, move it, or edit it (including a use-by date).
@@ -75,6 +78,7 @@ Then create your account in the app. Everyone in your home can create their own 
 - **Forgotten passwords:** there's no email, so a password can't be reset from the app. In Supabase, go to **Authentication** > **Users** to delete that account, then sign up again. Deleting an account also deletes its data.
 - **Photos** are shrunk on the phone before upload (about 100 KB each) to keep storage and AI costs low. They're stored privately, and only the person who added them can see them.
 - **Updating the app:** upload the changed files to your GitHub repo. Phones pick up the new version the next time the app opens.
+- **Updating the AI function:** if `supabase/functions/ai/index.ts` changes, open the `ai` function in Supabase > Edge Functions, replace its code, and deploy again.
 
 ## Files
 
@@ -84,4 +88,5 @@ Then create your account in the app. Everyone in your home can create their own 
 | `config.js` | Your Supabase address and key |
 | `manifest.webmanifest`, `sw.js`, `icons/` | Lets it install on your home screen and open quickly |
 | `supabase/schema.sql` | Database tables, privacy rules and photo storage |
+| `supabase/update-2-sharing-and-photo-map.sql` | Sharing places, pantries and buttons on photos |
 | `supabase/functions/ai/index.ts` | The AI function for photos, receipts and meal ideas |

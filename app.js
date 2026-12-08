@@ -12,8 +12,11 @@ const db = configured ? createClient(config.SUPABASE_URL, config.SUPABASE_ANON_K
 
 const CATS = {
   meat: 'Meat', seafood: 'Seafood', produce: 'Fruit and veg', dairy: 'Dairy and eggs',
-  prepared: 'Leftovers', frozen: 'Frozen foods', drinks: 'Drinks', other: 'Other',
+  prepared: 'Leftovers', frozen: 'Frozen foods', drinks: 'Drinks', pantry: 'Pantry staples', other: 'Other',
 };
+
+const KINDS = { fridge: 'Fridge', freezer: 'Freezer', pantry: 'Pantry' };
+const kindLabel = (u) => KINDS[u?.kind] || 'Fridge';
 
 const store = {
   get(k) { try { return localStorage.getItem('shelfwise.' + k); } catch { return null; } },
@@ -28,6 +31,7 @@ const S = {
   addTab: 'photo', addDest: null, unitFilter: 'all', usedQty: 1,
   meals: null, mealOpts: { scope: 'all', useExpiring: true, quick: false, mealType: 'any', request: '' },
   busy: null, authMode: 'signin', authError: '', search: '', lastPath: null,
+  people: {}, arrange: null, loadedAt: 0,
 };
 
 /* ---------- Icons (inline, no downloads) ---------- */
@@ -55,6 +59,10 @@ const I = {
   move: svg('<path d="M4 12h16M14 6l6 6-6 6"/>', 20, 1.8),
   edit: svg('<path d="M4 20h4L19 9l-4-4L4 16z"/>', 20, 1.8),
   menu: svg('<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>', 22, 3),
+  pantry: svg('<path d="M4 3h16v18H4zM4 9h16M4 15h16"/><path d="M8 6h2M13 12h3M8 18h3"/>', 22, 1.8),
+  tap: svg('<path d="M9 11V5a2 2 0 0 1 4 0v6"/><path d="M13 10a2 2 0 0 1 4 0v1a2 2 0 0 1 4 0v4a6 6 0 0 1-6 6h-1a6 6 0 0 1-5-2.7L5.6 14a1.8 1.8 0 0 1 2.9-2.1L9 13"/>', 18, 2),
+  users: svg('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/>', 20, 1.8),
+  pin: svg('<path d="M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12z"/><circle cx="12" cy="9" r="2.5"/>', 18, 2),
   photo: svg('<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-8 8"/>', 18, 2),
 };
 
@@ -112,6 +120,7 @@ function itemStatus(it) {
   const unit = unitById(it.unit_id);
   let soon = 14; let check = 30;
   if (unit?.kind === 'freezer') { soon = 90; check = 180; }
+  else if (unit?.kind === 'pantry') { soon = 180; check = 365; }
   else if (['meat', 'seafood'].includes(it.category)) { soon = 2; check = 4; }
   else if (['produce', 'dairy', 'prepared'].includes(it.category)) { soon = 4; check = 8; }
   return age >= check ? 'check' : age >= soon ? 'soon' : 'ok';
@@ -151,6 +160,7 @@ const CAT_WORDS = [
   ['produce', /apple|banana|lettuce|spinach|carrot|onion|pepper|tomato|berr|broccoli|potato|lemon|lime|fruit|kale|cucumber|avocado|celery|mushroom|garlic|cilantro|parsley|grape|orange|salad|zucchini|squash|herb|cabbage|melon|peach|pear/],
   ['prepared', /leftover|soup|lasagna|casserole|sauce|chili|stew|meal|dip|hummus|salsa/],
   ['drinks', /juice|soda|water|beer|wine|coffee|tea|kombucha|lemonade|seltzer/],
+  ['pantry', /rice|pasta|noodle|cereal|flour|sugar|canned|beans|oats|cracker|chips|snack|spice|oil\b|vinegar|peanut butter|honey|bread|tortilla/],
 ];
 function guessCategory(name) {
   const n = name.toLowerCase();
@@ -162,6 +172,8 @@ function defaultDest(category) {
   const freezer = units.find((u) => u.kind === 'freezer');
   const fridge = units.find((u) => u.kind === 'fridge');
   if (['frozen', 'meat', 'seafood'].includes(category) && freezer) return freezer.id;
+  const pantry = units.find((u) => u.kind === 'pantry');
+  if (['pantry', 'drinks'].includes(category) && pantry) return pantry.id;
   return (fridge || units[0] || S.units[0])?.id || null;
 }
 
@@ -199,7 +211,7 @@ async function uploadPhoto(file, table, id) {
   const list = table === 'locations' ? S.locations : S.units;
   const row = list.find((r) => r.id === id);
   if (!row) return;
-  const blob = await shrink(file, 1000, 'blob');
+  const blob = await shrink(file, table === 'locations' ? 1600 : 1000, 'blob');
   const path = `${S.user.id}/${table}-${id}-${Date.now()}.jpg`;
   const { error } = await db.storage.from('photos').upload(path, blob, { contentType: 'image/jpeg', upsert: true });
   if (error) throw error;
@@ -220,7 +232,7 @@ const bgStyle = (url) => `background-image: linear-gradient(rgba(14,59,46,.55), 
 const thumb = (u) => {
   const url = photoUrl(u);
   if (url) return `<img class="thumb" src="${esc(url)}" alt="">`;
-  return `<span class="unit-icon ${u.kind}">${u.kind === 'freezer' ? I.freezer : I.fridge}</span>`;
+  return `<span class="unit-icon ${u.kind}">${I[u.kind] || I.fridge}</span>`;
 };
 
 /* ---------- AI ---------- */
@@ -248,6 +260,8 @@ async function loadAll() {
   if (!S.locations.length) await createStarter();
   if (!locById(S.locId)) setLoc(S.locations[0]?.id);
   await signPhotos([...S.locations, ...S.units].map((r) => r.photo_path));
+  S.people = {};
+  S.loadedAt = Date.now();
   S.ready = true;
 }
 // A new account starts with one place and a fridge and freezer, so it's never empty.
@@ -367,12 +381,12 @@ function homeView() {
   const units = unitsIn(loc.id);
   const items = S.items.filter((i) => units.some((u) => u.id === i.unit_id));
   const soon = items.filter((i) => itemStatus(i) !== 'ok').length;
-  const url = photoUrl(loc);
   const name = usernameOf(S.user);
+  const shared = loc.user_id !== S.user.id;
   return `<div class="screen">
-  <header class="top${url ? ' has-photo' : ''}"${url ? ` style="${bgStyle(url)}"` : ''}>
+  <header class="top">
     <div class="top-row">
-      <div class="grow-col"><span class="sub">Hi, ${esc(name)}</span>
+      <div class="grow-col"><span class="sub">Hi, ${esc(name)}${shared ? ' · Shared with you' : ''}</span>
         <button class="loc-switch" data-act="open-locations" aria-label="Switch place, now ${esc(loc.name)}"><h1>${esc(loc.name)}</h1>${I.down}</button></div>
       <div class="row-gap"><a class="iconbtn" href="#/search" aria-label="Search all items">${I.search}</a>
         <button class="iconbtn mint" data-act="open-account" aria-label="Account" style="font-weight:800">${esc(name.slice(0, 2).toUpperCase())}</button></div>
@@ -380,20 +394,49 @@ function homeView() {
     <div class="stats">
       <div class="stat"><b>${items.length}</b><span>Items</span></div>
       <a class="stat amber" href="#/soon"><b>${soon}</b><span>Use soon</span></a>
-      <div class="stat"><b>${units.length}</b><span>Fridges and freezers</span></div>
+      <div class="stat"><b>${units.length}</b><span>Storage spots</span></div>
     </div>
     <a class="cta" href="#/meals">${I.sparkle}<span class="grow">What can I make tonight?</span><span class="go">${I.arrow}</span></a>
   </header>
   <main class="body">
-    <div class="section-head"><h2>Fridges and freezers</h2><button class="btn btn-soft btn-sm" data-act="new-unit">${I.plus} Add</button></div>
-    ${units.length ? units.map(unitCard).join('') : `<div class="card empty"><h3>Add your first fridge or freezer</h3><p>Then start adding what's inside.</p><button class="btn btn-primary" data-act="new-unit">${I.plus} Add one</button></div>`}
+    ${sceneBlock(loc, units)}
+    <div class="section-head"><h2>Fridges, freezers and pantries</h2><button class="btn btn-soft btn-sm" data-act="new-unit">${I.plus} Add</button></div>
+    ${units.length ? units.map(unitCard).join('') : `<div class="card empty"><h3>Add your first fridge, freezer or pantry</h3><p>Then start adding what's inside.</p><button class="btn btn-primary" data-act="new-unit">${I.plus} Add one</button></div>`}
   </main>${tabbar('home')}</div>`;
+}
+// The place's photo with a button pinned on each fridge, freezer and pantry.
+function sceneBlock(loc, units) {
+  const url = photoUrl(loc);
+  const arranging = S.arrange?.locId === loc.id;
+  if (!url) {
+    return `<button class="scene-empty" data-act="edit-loc" data-id="${loc.id}">${I.photo}<span class="grow-col"><b>Add a photo of your ${esc(loc.name.toLowerCase() === 'home' ? 'kitchen' : 'place')}</b><span class="hint">Then pin each fridge, freezer and pantry on it, and tap the picture to open them.</span></span></button>`;
+  }
+  const placed = units.filter((u) => u.pos_x != null && u.pos_y != null);
+  const pins = placed.map((u) => {
+    const n = itemsIn(u.id).length;
+    const side = u.pos_x > 78 ? 'right' : u.pos_x < 22 ? 'left' : 'mid';
+    const sel = arranging && S.arrange.unitId === u.id ? ' sel' : '';
+    return `<button class="hotspot ${side}${sel}" style="left:${Number(u.pos_x)}%;top:${Number(u.pos_y)}%" data-act="${arranging ? 'arrange-pick' : 'open-unit'}" data-id="${u.id}" aria-label="Open ${esc(u.name)}, ${plural(n, 'item')}">
+      <span>${esc(u.name)}</span>${n ? `<small>${n}</small>` : ''}${I.tap}</button>`;
+  }).join('');
+  const sel = arranging ? unitById(S.arrange.unitId) : null;
+  return `<div class="scene${arranging ? ' arranging' : ''}">
+    <div class="scene-pic" ${arranging ? 'data-act="arrange-drop"' : ''}>
+      <img src="${esc(url)}" alt="Photo of ${esc(loc.name)}">${pins}
+    </div>
+    ${arranging ? `<div class="arrange-bar">
+        <p class="label">${sel ? `Tap the photo where <b>${esc(sel.name)}</b> is` : 'Choose what to pin'}</p>
+        <div class="chips">${units.map((u) => `<button class="chip${S.arrange.unitId === u.id ? ' on' : ''}" data-act="arrange-pick" data-id="${u.id}">${u.pos_x != null ? '✓ ' : ''}${esc(u.name)}</button>`).join('')}</div>
+        <div class="photo-actions">${sel && sel.pos_x != null ? `<button class="btn btn-soft btn-sm" data-act="arrange-clear" data-id="${sel.id}">Remove ${esc(sel.name)} from photo</button>` : ''}
+          <button class="btn btn-primary btn-sm" data-act="arrange-done">Done</button></div></div>`
+      : `<button class="scene-edit" data-act="arrange-start" data-id="${loc.id}">${I.pin}${placed.length ? 'Move buttons' : 'Pin your storage on this photo'}</button>`}
+  </div>`;
 }
 function unitCard(u) {
   const items = itemsIn(u.id);
   const soon = items.filter((i) => itemStatus(i) !== 'ok').length;
   return `<a class="row unit-card" href="#/unit/${u.id}">${thumb(u)}
-    <span class="grow"><span class="title">${esc(u.name)}</span><span class="meta">${plural(items.length, 'item')} · ${u.kind === 'freezer' ? 'Freezer' : 'Fridge'}</span></span>
+    <span class="grow"><span class="title">${esc(u.name)}</span><span class="meta">${plural(items.length, 'item')} · ${kindLabel(u)}${u.pos_x != null && photoUrl(locById(u.location_id)) ? ' · On photo' : ''}</span></span>
     ${soon ? `<span class="badge soon">${soon} soon</span>` : ''}${I.right}</a>`;
 }
 function itemRow(it, showUnit) {
@@ -682,8 +725,8 @@ function locationsSheet() {
     return `<div class="row loc-row${l.id === S.locId ? ' on' : ''}" style="background:var(--sand);padding:8px 8px 8px 12px">
       <button class="row" style="padding:4px;background:none" data-act="pick-loc" data-id="${l.id}">
         ${url ? `<img class="thumb" src="${esc(url)}" alt="">` : `<span class="unit-icon fridge">${I.home}</span>`}
-        <span class="grow"><span class="title">${esc(l.name)}</span><span class="meta">${plural(count, 'fridge or freezer').replace('fridge or freezers', 'fridges and freezers')}</span></span></button>
-      <button class="iconbtn light" data-act="edit-loc" data-id="${l.id}" aria-label="Edit ${esc(l.name)}">${I.edit}</button></div>`;
+        <span class="grow"><span class="title">${esc(l.name)}</span><span class="meta">${plural(count, 'storage spot')}${l.user_id !== S.user.id ? ' · Shared with you' : ''}</span></span></button>
+      <button class="iconbtn light" data-act="edit-loc" data-id="${l.id}" aria-label="Edit ${esc(l.name)} or share it">${I.edit}</button></div>`;
   }).join('')}</div>
   <form class="quick" data-submit="new-loc"><label class="sr-only" for="new-loc">New place name</label>
     <input class="input" id="new-loc" name="name" placeholder="New place, like Cabin" maxlength="60" required>
@@ -692,22 +735,48 @@ function locationsSheet() {
 function editLocSheet(id) {
   const l = locById(id);
   if (!l) return closeSheet();
-  openSheet(`<h2 id="sheet-title">Edit place</h2>
-  ${photoBlock('locations', l)}
-  <form class="stack" style="gap:14px" data-submit="save-loc" data-id="${l.id}">
+  const owner = l.user_id === S.user.id;
+  const people = S.people[l.id];
+  const peopleHtml = !people ? '<p class="hint">Loading people…</p>' : people.map((p) => `
+    <div class="row" style="background:var(--sand);padding:8px 8px 8px 14px">
+      <span class="grow"><span class="title">${esc(p.username || 'Someone')}${p.user_id === S.user.id ? ' (you)' : ''}</span><span class="meta">${p.is_owner ? 'Owner' : 'Can view and update food'}</span></span>
+      ${owner && !p.is_owner ? `<button class="btn btn-soft btn-sm" data-act="remove-person" data-loc="${l.id}" data-user="${p.user_id}">Remove</button>` : ''}
+    </div>`).join('');
+  openSheet(`<h2 id="sheet-title">${owner ? 'Edit place' : esc(l.name)}</h2>
+  ${owner ? photoBlock('locations', l) : ''}
+  ${owner ? `<form class="stack" style="gap:14px" data-submit="save-loc" data-id="${l.id}">
     <div class="field"><label for="l-name">Name</label><input class="input" id="l-name" name="name" value="${esc(l.name)}" required maxlength="60"></div>
-    <button class="btn btn-primary btn-block" type="submit">Save</button>
-    ${S.locations.length > 1 ? `<button class="btn btn-danger btn-block" type="button" data-act="delete-loc" data-id="${l.id}">Delete place</button><p class="hint">Deleting a place also deletes its fridges, freezers and everything in them.</p>` : ''}
-  </form>`);
+    <button class="btn btn-primary btn-block" type="submit">Save</button></form>` : ''}
+  <div class="stack" style="gap:10px">
+    <div class="section-head"><h2 style="font-size:18px">${I.users} People</h2></div>
+    <p class="hint">${owner ? 'Add someone by their ShelfWise username. They\'ll see this place and can add, use and move food here.' : 'This place is shared with you. Everyone here sees the same food.'}</p>
+    ${peopleHtml}
+    ${owner ? `<form class="quick" data-submit="share-loc" data-id="${l.id}"><label class="sr-only" for="share-name">Username to add</label>
+      <input class="input" id="share-name" name="username" placeholder="Their username" autocapitalize="none" spellcheck="false" maxlength="24" required>
+      <button class="btn btn-primary" type="submit">Add</button></form>` : `<button class="btn btn-outline btn-block" data-act="leave-loc" data-id="${l.id}">Leave this place</button>`}
+  </div>
+  ${owner && S.locations.filter((x) => x.user_id === S.user.id).length > 1 ? `<button class="btn btn-danger btn-block" type="button" data-act="delete-loc" data-id="${l.id}">Delete place</button><p class="hint">Deleting a place also deletes its storage and everything in it, for everyone it's shared with.</p>` : ''}`);
+  if (!people) loadPeople(l.id);
+}
+async function loadPeople(locId) {
+  try {
+    const rows = await q(db.rpc('location_people', { loc: locId }));
+    S.people[locId] = rows || [];
+  } catch (e) {
+    S.people[locId] = [];
+    if (/location_people|function/i.test(e?.message || '')) toast('Sharing needs the latest database update (see README).', true); else fail(e);
+  }
+  if (!$sheet.hidden && $sheet.querySelector(`[data-submit="share-loc"][data-id="${locId}"], [data-act="leave-loc"][data-id="${locId}"]`)) editLocSheet(locId);
 }
 function newUnitSheet() {
   const loc = curLoc();
-  openSheet(`<h2 id="sheet-title">Add a fridge or freezer</h2>
+  openSheet(`<h2 id="sheet-title">Add storage</h2>
   <form class="stack" style="gap:14px" data-submit="new-unit">
     <div class="field"><label for="u-name">Name</label><input class="input" id="u-name" name="name" placeholder="Garage freezer" required maxlength="60" autofocus></div>
     <div class="field"><span class="label" id="u-kind">Type</span><div class="seg" style="background:var(--sand-2)" role="radiogroup" aria-labelledby="u-kind">
       <label class="on" style="color:var(--forest)"><input type="radio" name="kind" value="fridge" checked class="sr-only" data-change="kind-pick">Fridge</label>
-      <label style="color:var(--text)"><input type="radio" name="kind" value="freezer" class="sr-only" data-change="kind-pick">Freezer</label></div></div>
+      <label style="color:var(--text)"><input type="radio" name="kind" value="freezer" class="sr-only" data-change="kind-pick">Freezer</label>
+      <label style="color:var(--text)"><input type="radio" name="kind" value="pantry" class="sr-only" data-change="kind-pick">Pantry</label></div></div>
     ${S.locations.length > 1 ? `<div class="field"><label for="u-loc">Place</label><select class="select" id="u-loc" name="location_id">${S.locations.map((l) => `<option value="${l.id}"${l.id === loc.id ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select></div>` : ''}
     <button class="btn btn-primary btn-block" type="submit">Add</button>
   </form>`);
@@ -721,17 +790,18 @@ function unitMenuSheet(id) {
   <form class="stack" style="gap:14px" data-submit="save-unit" data-id="${u.id}">
     <div class="field"><label for="m-name">Name</label><input class="input" id="m-name" name="name" value="${esc(u.name)}" required maxlength="60"></div>
     <div class="two"><div class="field"><label for="m-kind">Type</label><select class="select" id="m-kind" name="kind">
-        <option value="fridge"${u.kind === 'fridge' ? ' selected' : ''}>Fridge</option><option value="freezer"${u.kind === 'freezer' ? ' selected' : ''}>Freezer</option></select></div>
+        <option value="fridge"${u.kind === 'fridge' ? ' selected' : ''}>Fridge</option><option value="freezer"${u.kind === 'freezer' ? ' selected' : ''}>Freezer</option><option value="pantry"${u.kind === 'pantry' ? ' selected' : ''}>Pantry</option></select></div>
       <div class="field"><label for="m-loc">Place</label><select class="select" id="m-loc" name="location_id">${S.locations.map((l) => `<option value="${l.id}"${l.id === u.location_id ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select></div></div>
+    ${photoUrl(locById(u.location_id)) ? `<button class="btn btn-soft btn-block" type="button" data-act="arrange-start" data-id="${u.location_id}" data-unit="${u.id}">${I.pin}${u.pos_x != null ? 'Move its button on the place photo' : 'Pin it on the place photo'}</button>` : ''}
     <button class="btn btn-primary btn-block" type="submit">Save</button>
-    <button class="btn btn-danger btn-block" type="button" data-act="delete-unit" data-id="${u.id}">Delete ${u.kind}</button>
+    <button class="btn btn-danger btn-block" type="button" data-act="delete-unit" data-id="${u.id}">Delete ${kindLabel(u).toLowerCase()}</button>
     ${n ? `<p class="hint">Deleting it also deletes the ${plural(n, 'item')} inside.</p>` : ''}
   </form>`);
 }
 function accountSheet() {
   openSheet(`<h2 id="sheet-title">Your account</h2>
   <div class="panel"><div class="grow-col"><span class="label">Signed in as</span><span>${esc(usernameOf(S.user))}</span></div></div>
-  <p class="hint">Your places, food and lists are private to this account. Anyone else in your home can create their own account.</p>
+  <p class="hint">Your places and food are private unless you share a place. To share, tap your place name at the top, then the edit button next to it, and add someone's username.</p>
   <button class="btn btn-outline btn-block" data-act="sign-out">Sign out</button>`);
 }
 
@@ -768,6 +838,52 @@ const actions = {
   'auth-mode': () => { S.authMode = S.authMode === 'signin' ? 'signup' : 'signin'; S.authError = ''; render(); },
   'open-locations': locationsSheet,
   'open-account': accountSheet,
+  'open-unit': (el) => go(`#/unit/${el.dataset.id}`),
+  'arrange-start': (el) => {
+    const units = unitsIn(el.dataset.id);
+    S.arrange = { locId: el.dataset.id, unitId: el.dataset.unit || (units.find((u) => u.pos_x == null) || units[0])?.id || null };
+    setLoc(el.dataset.id); closeSheet();
+    if (location.hash !== '#/' && location.hash !== '') go('#/'); else render();
+    setTimeout(() => document.querySelector('.scene')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 50);
+  },
+  'arrange-pick': (el) => { S.arrange.unitId = el.dataset.id; render(); },
+  'arrange-done': () => { S.arrange = null; render(); },
+  'arrange-drop': async (el, e) => {
+    const u = unitById(S.arrange?.unitId);
+    if (!u || e.target.closest('.hotspot')) return;
+    const img = el.querySelector('img').getBoundingClientRect();
+    const pos_x = Math.round(Math.min(100, Math.max(0, ((e.clientX - img.left) / img.width) * 100)) * 10) / 10;
+    const pos_y = Math.round(Math.min(100, Math.max(0, ((e.clientY - img.top) / img.height) * 100)) * 10) / 10;
+    const before = { pos_x: u.pos_x, pos_y: u.pos_y };
+    Object.assign(u, { pos_x, pos_y });
+    const next = unitsIn(u.location_id).find((x) => x.pos_x == null);
+    if (next) S.arrange.unitId = next.id;
+    render();
+    try { await q(db.from('units').update({ pos_x, pos_y }).eq('id', u.id)); toast(`${u.name} pinned`); }
+    catch (err) { Object.assign(u, before); render(); fail(/pos_x|column/i.test(err?.message || '') ? new Error('Pinning needs the latest database update (see README).') : err); }
+  },
+  'arrange-clear': async (el) => {
+    const u = unitById(el.dataset.id);
+    try { await q(db.from('units').update({ pos_x: null, pos_y: null }).eq('id', u.id)); u.pos_x = null; u.pos_y = null; render(); } catch (e) { fail(e); }
+  },
+  'remove-person': async (el) => {
+    if (!confirmTap(el, 'Tap again')) return;
+    const { loc, user } = el.dataset;
+    try {
+      await q(db.from('location_members').delete().eq('location_id', loc).eq('user_id', user));
+      S.people[loc] = (S.people[loc] || []).filter((p) => p.user_id !== user);
+      toast('Removed'); editLocSheet(loc);
+    } catch (e) { fail(e); }
+  },
+  'leave-loc': async (el) => {
+    if (!confirmTap(el, 'Tap again to leave')) return;
+    const l = locById(el.dataset.id);
+    try {
+      await q(db.from('location_members').delete().eq('location_id', l.id).eq('user_id', S.user.id));
+      closeSheet(); toast(`You left ${l.name}`);
+      S.ready = false; render(); await loadAll(); go('#/'); render();
+    } catch (e) { fail(e); }
+  },
   'pick-loc': (el) => { setLoc(el.dataset.id); closeSheet(); go('#/'); render(); },
   'edit-loc': (el) => editLocSheet(el.dataset.id),
   'new-unit': newUnitSheet,
@@ -1027,6 +1143,19 @@ const submits = {
       S.locations.push(loc); setLoc(loc.id); closeSheet(); toast(`${name} added. Now add its fridges and freezers.`); go('#/'); render();
     } catch (e) { fail(e); }
   },
+  'share-loc': async (form) => {
+    const id = form.dataset.id;
+    const username = form.username.value.trim().toLowerCase();
+    if (!username) return;
+    try {
+      const added = await q(db.rpc('share_location', { loc: id, member_username: username }));
+      toast(`${added || username} can now see ${locById(id).name}`);
+      delete S.people[id]; editLocSheet(id);
+    } catch (e) {
+      const m = e?.message || '';
+      fail(/share_location|function/i.test(m) && !/username|owner/i.test(m) ? new Error('Sharing needs the latest database update (see README).') : e);
+    }
+  },
   'save-loc': async (form) => {
     const l = locById(form.dataset.id);
     const name = form.name.value.trim();
@@ -1076,6 +1205,11 @@ document.addEventListener('submit', (e) => {
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
 window.addEventListener('hashchange', () => { closeSheet(); render(); });
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible' || !S.user || !S.ready || S.busy || !$sheet.hidden || S.arrange) return;
+  if (Date.now() - S.loadedAt < 30000) return;
+  try { await loadAll(); render(); } catch { /* keep what we have */ }
+});
 
 /* ---------- Start ---------- */
 

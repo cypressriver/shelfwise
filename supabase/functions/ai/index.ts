@@ -4,7 +4,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 
 const MODEL = Deno.env.get("AI_MODEL") ?? "claude-haiku-5-5";
 const DAILY_LIMIT = Number(Deno.env.get("AI_DAILY_LIMIT") ?? "40");
-const CATEGORIES = ["meat", "seafood", "produce", "dairy", "prepared", "frozen", "drinks", "other"];
+const CATEGORIES = ["meat", "seafood", "produce", "dairy", "prepared", "frozen", "drinks", "pantry", "other"];
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -27,7 +27,7 @@ const ITEM_FORMAT =
 
 const PROMPTS: Record<string, string> = {
   scan:
-    "This photo shows food in a fridge, a freezer or grocery bags. List each food item you can clearly identify. " +
+    "This photo shows food in a fridge, a freezer, a pantry or grocery bags. List each food item you can clearly identify. " +
     "Skip anything you can't recognize. " + ITEM_FORMAT,
   receipt:
     "This photo is a grocery receipt. List the food and drink items bought, expanding short receipt abbreviations " +
